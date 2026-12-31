@@ -11,6 +11,10 @@ automatically.
 Docker Hub page:
 [https://hub.docker.com/r/steveltn/https-portal/](https://hub.docker.com/r/steveltn/https-portal/)
 
+## Japanese README
+
+Thanks to [@yamada28go](https://github.com/yamada28go), there is a [Japanese version of this README](/README-ja.md) available. However, due to my inability to understand Japanese, I can't guarantee that the Japanese version is up-to-date.
+
 ## Table of Contents
 
 - [HTTPS-PORTAL](#https-portal)
@@ -23,6 +27,7 @@ Docker Hub page:
     - [Automatic Container Discovery](#automatic-container-discovery)
     - [Hybrid Setup with Non-Dockerized Apps](#hybrid-setup-with-non-dockerized-apps)
     - [Multiple Domains](#multiple-domains)
+    - [Custom Ports](#custom-ports)
     - [Multiple Upstreams](#multiple-upstreams)
     - [Serving Static Sites](#serving-static-sites)
     - [Share Certificates with Other Apps](#share-certificates-with-other-apps)
@@ -99,8 +104,6 @@ https-portal:
   ports:
     - '80:80'
     - '443:443'
-  links:
-    - wordpress
   restart: always
   environment:
     DOMAINS: 'wordpress.example.com -> http://wordpress:80'
@@ -111,8 +114,6 @@ https-portal:
 
 wordpress:
   image: wordpress
-  links:
-    - db:mysql
 
 db:
   image: mariadb
@@ -159,11 +160,15 @@ stack.
 Note that HTTPS-PORTAL only listens to `example.com`, as you specified in the compose file.
 In order to make HTTPS-PORTAL respond to your connection, you need to either:
 
-* modify your `hosts` file to have `example.com` resolving to your docker host,
+* modify your `hosts` file to have `example.com` resolving to your docker host to 127.0.0.1 (or any other IP address pointing to your Docker host),
 
 or
 
 * set up DNSMasq on your computer/router. This method provides more flexibility.
+
+or
+
+* configure `DOMAINS: 'mysite.lvh.me` in `docker-compose.yml` instead of `example.com` (lvh.me is a wildcard DNS entry that resolves any second level name to 127.0.0.1) so than you can access https://mysite.lvh.me.
 
 Once you are done testing, you can deploy your application stack to the server.
 
@@ -178,7 +183,9 @@ https-portal:
     DOMAINS: 'example.com => https://target.example.com' # Notice it's "=>" instead of the normal "->"
 ```
 
-All paths will be redirected to the target. E.g. `https://example.com/foo/bar` will be 301 redirected to `https://target.example.com/foo/bar`.
+All paths will be redirected to the target. E.g. `https://example.com/foo/bar` will be 307 redirected to `https://target.example.com/foo/bar`.
+
+If you want a permanent redirection, set the environment variable `REDIRECT_CODE=301`.
 
 A common use case is to redirect `www.example.com` to `example.com`. Configure your DNS, make both `www.example.com` and `example.com` resolve to the HTTPS-PORTAL host, and use the following compose:
 
@@ -291,14 +298,45 @@ You can specify multiple domains by splitting them with commas:
 https-portal:
   # ...
   environment:
-    DOMAINS: 'wordpress.example.com -> http://wordpress:80, gitlab.example.com
-    -> http://gitlab'
+    DOMAINS: 'wordpress.example.com -> http://wordpress:80, gitlab.example.com -> http://gitlab'
 ```
 
 You can also specify the stage (`local`, `staging`, or `production`) for each individual site, note that stages of individual sites overrides the global stage:
 
 ```yaml
 DOMAINS: 'wordpress.example.com -> http://wordpress #local, gitlab.example.com #staging'
+```
+
+If you have multiple domains, consider using YAML multiline folding operator '>':
+```yaml
+https-portal:
+  # ...
+  environment:
+    DOMAINS: >
+      wordpress.example.com -> http://wordpress:80,
+      gitlab.example.com -> http://gitlab
+    OTHER_VARS: ...
+```
+
+It will make reading and managing multiple domains easier.
+
+### Custom Ports
+
+Due to Let's Encrypt's constraints, Port 80 must be used for verifying the domian. But you can use a different port than 443 for SSL traffic.
+
+```yaml
+https-portal:
+  # ...
+  ports:
+    - '80:80'
+    - '4343:4343' # Make sure to add the other ports you want to listen to
+    - '443:443'
+  environment:
+    # You can combine the same domain with different ports.
+    DOMAINS: >
+      wordpress.example.com:4343 -> http://wordpress:80,
+      wordpress.example.com:443 -> http://gitlab:80, 
+    OTHER_VARS: ...
 ```
 
 ### Multiple Upstreams
@@ -499,6 +537,7 @@ They correspond to the configuration options that you would normally put in `ngi
 The following are the available params with their default values:
 
 ```
+INDEX_FILES=index.html                  # A space-separated list of index file names to look for
 WORKER_PROCESSES=1
 WORKER_CONNECTIONS=1024
 KEEPALIVE_TIMEOUT=65
@@ -515,6 +554,8 @@ PROXY_SEND_TIMEOUT=60;
 PROXY_READ_TIMEOUT=60;
 ACCESS_LOG=off;
 ACCESS_LOG_INCLUDE_HOST=off;            # include vhost in access log (useful for goaccess => use log-format=VCOMBINED)
+REDIRECT_CODE=307                       # Was 301 by default until 1.20.1
+SSL_PROTOCOLS="TLSv1.2 TLSv1.3"         # e.g. "TLSv1.3" to disable TLS 1.2
 ```
 
 #### Websocket
@@ -573,6 +614,14 @@ You can also make it multi-line:
     	add_header Strict-Transport-Security "max-age=60" always;
     	auth_basic "Password";	
 ```
+When using variables, you need to escape them with $:
+
+```yaml
+  environment:
+    ...
+    CUSTOM_NGINX_GLOBAL_HTTP_CONFIG_BLOCK: |
+        limit_req_zone $$binary_remote_addr zone=one:10m rate=1000r/m;
+```
 
 The `CUSTOM_NGINX_SERVER_CONFIG_BLOCK` will be inserted after all other configuration blocks listed in section "Configure Nginx through Environment Variables", and it might conflict with other configurations.
 
@@ -581,7 +630,7 @@ In addition to the global `CUSTOM_NGINX_SERVER_CONFIG_BLOCK`, which applies to a
 ```
 # generated Nginx config:
 server {
-	listen 443 ssl http2;
+	listen 443 ssl;
 	... # (other configurations)
 	<%= CUSTOM_NGINX_SERVER_CONFIG_BLOCK %>
 	<%= CUSTOM_NGINX_<DOMAIN_NAME>_CONFIG_BLOCK %>
@@ -590,6 +639,10 @@ server {
 	}
 }
 ```
+
+The variables `CUSTOM_NGINX_GLOBAL_HTTP_CONFIG_BLOCK` and `CUSTOM_NGINX_SERVER_PLAIN_CONFIG_BLOCK` can be used to add your own Nginx statements to the global `http` block or to the plaintext (non-SSL) `server` blocks.
+
+In the rare case that you want to change the handling of `/.well-known/acme-challenge/` requests, setting `ACME_CHALLENGE_BLOCK` will override the default configuration. Check out the [Nginx config templates](https://github.com/SteveLTN/https-portal/tree/master/fs_overlay/var/lib/nginx-conf) for more details.
 
 ### Change Configuration Dynamically
 
@@ -610,7 +663,7 @@ You can either just override one single site's config or all sites' configs.
 
 #### Override just one single site's config
 
-In this case, you provide `<your-domain>.conf.erb` and `<your-domain>.conf.ssl.erb`. The former one takes care of the ownership verification from Let's Encrypt, and redirection to https URL. The latter one handles https connections.
+In this case, you provide `<your-domain>.conf.erb` and `<your-domain>.ssl.conf.erb`. The former one takes care of the ownership verification from Let's Encrypt, and redirection to https URL. The latter one handles https connections.
 
 For instance, to override both HTTPS and HTTP settings for `my.example.com`,
 you can launch HTTPS-PORTAL by:
@@ -620,11 +673,11 @@ https-portal:
   # ...
   volumes:
     - https-portal-data:/var/lib/https-portal
-    - /path/to/http_config:/var/lib/nginx-conf/my.example.com.conf.erb:ro
-    - /path/to/https_config:/var/lib/nginx-conf/my.example.com.ssl.conf.erb:ro
+    - /path/to/http_config_file:/var/lib/nginx-conf/my.example.com.conf.erb:ro
+    - /path/to/https_config_file:/var/lib/nginx-conf/my.example.com.ssl.conf.erb:ro
 ```
 
-[This file](https://github.com/SteveLTN/https-portal/blob/master/fs_overlay/var/lib/nginx-conf/default.conf.erb) and [this file](https://github.com/SteveLTN/https-portal/blob/master/fs_overlay/var/lib/nginx-conf/default.ssl.conf.erb) are the default configuration files used by HTTPS-PORTAL.
+[This file](/fs_overlay/var/lib/nginx-conf/default.conf.erb) and [this file](/fs_overlay/var/lib/nginx-conf/default.ssl.conf.erb) are the default configuration files used by HTTPS-PORTAL.
 You can probably start by copying these files. You can either keep the variables or just hard-code the domain and upstream, etc.
 
 Another example can be found [here](/examples/custom_config).
@@ -713,7 +766,8 @@ obtain a new set of certificates.
 If you find HTTPS-PORTAL is not behaving as expected, try to reset the data volume:
 
 ```
-docker-compose down -v
+docker-compose down
+docker volume ls -q | grep https-portal-data # Delete the volume used by HTTPS-PORTAL
 docker-compose up
 ```
 

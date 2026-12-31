@@ -4,7 +4,7 @@ module Nginx
   class NginxReloadException < RuntimeError; end
 
   def self.setup
-    compiled_basic_config = ERBBinding.new('/var/lib/nginx-conf/nginx.conf.erb').compile
+    compiled_basic_config = ERBBinding.new('/var/lib/nginx-conf/nginx.conf.erb', {}).compile
 
     File.open('/etc/nginx/nginx.conf', 'w') do |f|
       f.write compiled_basic_config
@@ -18,7 +18,13 @@ module Nginx
   end
 
   def self.config_ssl(domain)
-    File.open("/etc/nginx/conf.d/#{domain.name}.ssl.conf", 'w') do |f|
+    if domain.port == "443"
+      file_path = "/etc/nginx/conf.d/#{domain.name}.ssl.conf" # Backwards compatibility
+    else
+      file_path = "/etc/nginx/conf.d/#{domain.name}_#{domain.port}.ssl.conf"
+    end
+
+    File.open(file_path, 'w') do |f|
       f.write compiled_domain_config(domain, true)
     end
   end
@@ -87,7 +93,7 @@ module Nginx
   end
 
   def self.acme_challenge_location_snippet
-    <<-SNIPPET
+    ENV['ACME_CHALLENGE_BLOCK'] || <<-SNIPPET
       location /.well-known/acme-challenge/ {
           allow all;
           alias /var/www/default/challenges/;

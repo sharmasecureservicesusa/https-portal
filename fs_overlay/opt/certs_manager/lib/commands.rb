@@ -26,12 +26,12 @@ module Commands
   def generate_ht_access(domains)
     domains.each do |domain|
       if domain.basic_auth_enabled?
-        system "htpasswd -bc #{domain.htaccess_path} #{domain.basic_auth_username} #{domain.basic_auth_password}"
+        system "htpasswd -bc '#{domain.htaccess_path}' '#{domain.basic_auth_username}' '#{domain.basic_auth_password}'"
       end
     end
   end
 
-  def ensure_dummy_certificate_for_default_server
+  def ensure_dummy_certificate
     base_dir = File.join(NAConfig.portal_base_dir, "default_server")
     cert_path = File.join(NAConfig.portal_base_dir, "default_server/default_server.crt")
     key_path = File.join(NAConfig.portal_base_dir, "default_server/default_server.key")
